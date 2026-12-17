@@ -74,6 +74,7 @@ h1{margin:0;font-size:clamp(1.9rem,6vw,2.8rem);font-weight:800;letter-spacing:-.
  html{scroll-behavior:auto}
 }
 .empty{text-align:center;color:#52665c;padding:50px 16px;font-weight:600}
+.more:disabled{opacity:.6;cursor:wait}
 .more{display:block;margin:26px auto 0;padding:13px 30px;border-radius:999px;border:2px solid #1d4ed8;background:#fff;color:#102a43;font:inherit;font-weight:800;cursor:pointer}
 footer{text-align:center;color:#52665c;font-size:.85rem;line-height:1.7;padding:26px 16px 40px;border-top:1px solid #dbe6df;background:#fff}
 footer a{color:#1d4ed8;font-weight:700;text-decoration:none}
@@ -135,51 +136,58 @@ var CATS=[
  ["petualangan","Petualangan","adventure"]
 ];
 var SRCS=[["semua","Semua Sumber"],["gutenberg","Gutenberg"],["openlibrary","Open Library"],["google","Google Books"],["archive","Internet Archive"]];
-var state={items:[],cat:"populer",src:"semua",q:"",limit:24,loading:0};
+var state={items:[],cat:"populer",src:"semua",q:"",query:"",limit:24,loading:0,loadingMore:false,gen:0,page:{gutenberg:1,openlibrary:1,google:1,archive:1},hasMore:{gutenberg:true,openlibrary:true,google:true,archive:true}};
 var els={grid:document.getElementById("grid"),info:document.getElementById("info"),empty:document.getElementById("empty"),q:document.getElementById("q"),cats:document.getElementById("cats"),srcs:document.getElementById("srcs"),more:document.getElementById("more")};
 function esc(s){return String(s||"").replace(/[&<>\"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
-function fetchT(url,ms){var ctl=("AbortController" in window)?new AbortController():null;var t=ctl?setTimeout(function(){ctl.abort();},ms||8000):null;return fetch(url,ctl?{signal:ctl.signal}:{}).then(function(r){if(t)clearTimeout(t);if(!r.ok)throw new Error(r.status);return r;}).catch(function(e){if(t)clearTimeout(t);throw e;});}
+function fetchT(url,ms){var ctl=("AbortController" in window)?new AbortController():null;var t=ctl?setTimeout(function(){ctl.abort();},ms||5000):null;return fetch(url,ctl?{signal:ctl.signal}:{}).then(function(r){if(t)clearTimeout(t);if(!r.ok)throw new Error(r.status);return r;}).catch(function(e){if(t)clearTimeout(t);throw e;});}
 function addItems(list){var seen={};state.items.forEach(function(it){seen[it.key]=1;});list.forEach(function(it){if(it.title&&!seen[it.key]){seen[it.key]=1;state.items.push(it);}});render();}
-function loadGutenberg(q){
- var url=q?("https://gutendex.com/books/?search="+encodeURIComponent(q)):("https://gutendex.com/books/?sort=popular");
+function loadGutenberg(q,page){
+ var base=q?("https://gutendex.com/books/?search="+encodeURIComponent(q)):("https://gutendex.com/books/?sort=popular");
+ var url=base+"&page="+page;
  return fetchT(url).then(function(r){return r.json();}).then(function(j){
-  return (j.results||[]).slice(0,48).map(function(b){
+  var items=(j.results||[]).map(function(b){
    var f=b.formats||{};
    var read=f["text/html"]||f["text/plain; charset=utf-8"]||f["text/plain"]||("https://www.gutenberg.org/ebooks/"+b.id);
    var dl=f["application/epub+zip"]||"";
-   return{key:"g"+b.id,title:b.title,author:(b.authors||[]).map(function(a){return a.name;}).join(", "),source:"Project Gutenberg",src:"gutenberg",cover:f["image/jpeg"]||"",lang:(b.languages||[]).join(", ").toUpperCase(),year:"",desc:(b.subjects||[]).slice(0,3).join(" · "),read:read,dl:dl,free:true};
+   return{key:"g"+b.id,title:b.title,author:(b.authors||[]).map(function(a){return a.name;}).join(", "),source:"Project Gutenberg",src:"gutenberg",cover:f["image/jpeg"]||"",lang:(b.languages||[]).join(", ").toUpperCase(),year:"",desc:"",read:read,dl:dl,free:true};
   });
- }).catch(function(){return[];});
+  return{items:items,hasMore:!!j.next};
+ }).catch(function(){return{items:[],hasMore:false};});
 }
-function loadOpenLibrary(q){
- var url="https://openlibrary.org/search.json?limit=48&fields=key,title,author_name,cover_i,first_publish_year,language&q="+encodeURIComponent(q||"classic literature");
+function loadOpenLibrary(q,page){
+ var url="https://openlibrary.org/search.json?limit=24&offset="+((page-1)*24)+"&fields=key,title,author_name,cover_i,first_publish_year,language&q="+encodeURIComponent(q||"classic literature");
  return fetchT(url).then(function(r){return r.json();}).then(function(j){
-  return (j.docs||[]).map(function(d){
+  var docs=j.docs||[];
+  var items=docs.map(function(d){
    return{key:"o"+d.key,title:d.title,author:(d.author_name||[]).join(", "),source:"Open Library",src:"openlibrary",cover:d.cover_i?("https://covers.openlibrary.org/b/id/"+d.cover_i+"-M.jpg"):"",lang:((d.language||[])[0]||"").toUpperCase(),year:d.first_publish_year||"",desc:"",read:"https://openlibrary.org"+d.key,dl:"",free:false};
   });
- }).catch(function(){return[];});
+  return{items:items,hasMore:(j.numFound||0)>page*24};
+ }).catch(function(){return{items:[],hasMore:false};});
 }
-function loadGoogle(q){
- var url="https://www.googleapis.com/books/v1/volumes?maxResults=40&printType=books&q="+encodeURIComponent(q||"classic literature");
+function loadGoogle(q,page){
+ var url="https://www.googleapis.com/books/v1/volumes?maxResults=24&startIndex="+((page-1)*24)+"&printType=books&q="+encodeURIComponent(q||"classic literature");
  return fetchT(url).then(function(r){return r.json();}).then(function(j){
-  return (j.items||[]).map(function(it){
+  var items=(j.items||[]).map(function(it){
    var v=it.volumeInfo||{},a=it.accessInfo||{};
    var free=a.viewability==="ALL_PAGES"||a.viewability==="PARTIAL";
-   return{key:"gb"+it.id,title:v.title,author:(v.authors||[]).join(", "),source:"Google Books",src:"google",cover:(v.imageLinks&&(v.imageLinks.thumbnail||v.imageLinks.smallThumbnail)||"").replace("http://","https://"),lang:(v.language||"").toUpperCase(),year:(v.publishedDate||"").slice(0,4),desc:v.description||"",read:v.previewLink||v.infoLink||"",dl:(a.epub&&a.epub.isAvailable&&a.epub.downloadLink)||"",free:free};
+   return{key:"gb"+it.id,title:v.title,author:(v.authors||[]).join(", "),source:"Google Books",src:"google",cover:(v.imageLinks&&(v.imageLinks.smallThumbnail||v.imageLinks.thumbnail)||"").replace("http://","https://"),lang:(v.language||"").toUpperCase(),year:(v.publishedDate||"").slice(0,4),desc:"",read:v.previewLink||v.infoLink||"",dl:(a.epub&&a.epub.isAvailable&&a.epub.downloadLink)||"",free:free};
   });
- }).catch(function(){return[];});
+  return{items:items,hasMore:(j.totalItems||0)>page*24};
+ }).catch(function(){return{items:[],hasMore:false};});
 }
-function loadArchive(q){
+function loadArchive(q,page){
  var query=q?("("+q+") AND mediatype:texts"):("mediatype:texts AND collection:opensource");
- var url="https://archive.org/advancedsearch.php?q="+encodeURIComponent(query)+"&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=date&fl[]=language&fl[]=description&sort[]=downloads+desc&rows=48&output=json";
+ var url="https://archive.org/advancedsearch.php?q="+encodeURIComponent(query)+"&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=date&fl[]=language&sort[]=downloads+desc&rows=24&page="+page+"&output=json";
  return fetchT(url).then(function(r){return r.json();}).then(function(j){
-  var docs=(j.response&&j.response.docs)||[];
-  return docs.map(function(d){
-   var desc=Array.isArray(d.description)?d.description[0]:(d.description||"");
-   return{key:"ia"+d.identifier,title:d.title,author:Array.isArray(d.creator)?d.creator.join(", "):(d.creator||""),source:"Internet Archive",src:"archive",cover:"https://archive.org/services/img/"+d.identifier,lang:(Array.isArray(d.language)?d.language[0]:(d.language||"")).toString().toUpperCase(),year:(d.date||"").toString().slice(0,4),desc:desc,read:"https://archive.org/details/"+d.identifier,dl:"https://archive.org/download/"+d.identifier,free:true};
+  var resp=j.response||{},docs=resp.docs||[];
+  var items=docs.map(function(d){
+   return{key:"ia"+d.identifier,title:d.title,author:Array.isArray(d.creator)?d.creator.join(", "):(d.creator||""),source:"Internet Archive",src:"archive",cover:"https://archive.org/services/img/"+d.identifier,lang:(Array.isArray(d.language)?d.language[0]:(d.language||"")).toString().toUpperCase(),year:(d.date||"").toString().slice(0,4),desc:"",read:"https://archive.org/details/"+d.identifier,dl:"https://archive.org/download/"+d.identifier,free:true};
   });
- }).catch(function(){return[];});
+  return{items:items,hasMore:(resp.numFound||0)>page*24};
+ }).catch(function(){return{items:[],hasMore:false};});
 }
+var LOADERS={gutenberg:loadGutenberg,openlibrary:loadOpenLibrary,google:loadGoogle,archive:loadArchive};
+function anyHasMore(){if(state.src!=="semua")return !!state.hasMore[state.src];return Object.keys(state.hasMore).some(function(k){return state.hasMore[k];});}
 var BROC='<svg viewBox="0 0 100 100" aria-hidden="true"><path d="M42 96 L46 62 L54 62 L58 96 Z" fill="#a7c957"/><circle cx="34" cy="38" r="17" fill="#386641"/><circle cx="66" cy="38" r="17" fill="#386641"/><circle cx="50" cy="26" r="19" fill="#2f5240"/><circle cx="50" cy="44" r="15" fill="#3d6a52"/><circle cx="44" cy="42" r="3.2" fill="#fff"/><circle cx="57" cy="42" r="3.2" fill="#fff"/><circle cx="44" cy="43" r="1.6" fill="#102a43"/><circle cx="57" cy="43" r="1.6" fill="#102a43"/><path d="M44 52 Q50 57 57 52" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>';
 function filtered(){return state.items.filter(function(it){return state.src==="semua"||it.src===state.src;});}
 function renderCats(){els.cats.innerHTML=CATS.map(function(c){return '<button type="button" class="cat'+(state.cat===c[0]&&!state.q?" active":"")+'" data-cat="'+c[0]+'">'+c[1]+"</button>";}).join("");}
@@ -187,26 +195,74 @@ function renderSrcs(){els.srcs.innerHTML=SRCS.map(function(s){return '<button ty
 function render(){
  renderCats();renderSrcs();
  var list=filtered(),shown=list.slice(0,state.limit);
- els.info.textContent=state.loading?("Memuat buku dari banyak perpustakaan... "+list.length+" buku tampil"):(list.length+" buku ditemukan"+(state.q?(' untuk "'+state.q+'"'):""));
+ els.info.textContent=state.loading?("Memuat buku dari banyak perpustakaan... "+list.length+" buku tampil, sumber lain menyusul"):(state.loadingMore?("Memuat buku berikutnya... "+list.length+" buku"):(list.length+" buku ditemukan"+(state.q?(' untuk "'+state.q+'"'):"")+(anyHasMore()?" , masih ada lagi":"")));
  els.empty.hidden=list.length>0||state.loading>0;
- els.more.hidden=list.length<=state.limit;
+ els.more.hidden=!(list.length>state.limit||anyHasMore()||state.loadingMore);
+ els.more.disabled=state.loadingMore;
+ els.more.textContent=state.loadingMore?"Memuat buku berikutnya...":"Muat lebih banyak";
  els.grid.innerHTML=shown.map(function(it){
   return '<article class="card"><div class="thumb"><div class="nocover">'+BROC+'<span>'+esc(it.title)+'</span></div>'+(it.cover?'<img src="'+esc(it.cover)+'" alt="" loading="lazy" decoding="async" onerror="this.remove()">':"")+'<span class="badge">'+esc(it.source)+'</span></div><div class="body"><p class="meta"><b>'+esc(it.source)+"</b>"+(it.year?" · "+esc(it.year):"")+(it.lang?" · "+esc(it.lang):"")+(it.free?" · Gratis dibaca":" · Info dan pratinjau")+'</p><h2>'+esc(it.title)+'</h2>'+(it.author?'<p class="author">'+esc(it.author)+"</p>":"")+'<div class="btns">'+(it.read?'<a class="btn read" target="_blank" rel="noopener" href="'+esc(it.read)+'">Baca</a>':"")+(it.dl?'<a class="btn dl" target="_blank" rel="noopener" href="'+esc(it.dl)+'">Unduh</a>':"")+"</div></div></article>";
  }).join("");
- sendH();
+ sendHSoon();
+}
+function fetchPage(gen){
+ var srcs=Object.keys(LOADERS).filter(function(k){return state.hasMore[k];});
+ if(!srcs.length)return Promise.resolve(0);
+ var added=0;
+ var jobs=srcs.map(function(k){
+  return LOADERS[k](state.query,state.page[k]).then(function(res){
+   if(gen!==state.gen)return;
+   state.hasMore[k]=res.hasMore;
+   if(res.hasMore)state.page[k]++;
+   var before=state.items.length;
+   var seen={};state.items.forEach(function(it){seen[it.key]=1;});
+   res.items.forEach(function(it){if(it.title&&!seen[it.key]){seen[it.key]=1;state.items.push(it);}});
+   added+=state.items.length-before;
+   render();
+  });
+ });
+ return Promise.all(jobs).then(function(){return added;});
 }
 function load(q){
- state.items=[];state.limit=24;state.loading=4;render();
- var jobs=[loadGutenberg(q),loadOpenLibrary(q),loadGoogle(q),loadArchive(q)];
- jobs.forEach(function(job){job.then(function(list){state.loading--;addItems(list);});});
+ state.gen++;var gen=state.gen;
+ state.query=q;state.items=[];state.limit=24;state.loadingMore=false;
+ state.page={gutenberg:1,openlibrary:1,google:1,archive:1};
+ state.hasMore={gutenberg:true,openlibrary:true,google:true,archive:true};
+ state.loading=4;render();
+ var srcs=Object.keys(LOADERS);
+ srcs.forEach(function(k){
+  LOADERS[k](q,1).then(function(res){
+   if(gen!==state.gen)return;
+   state.loading--;
+   state.hasMore[k]=res.hasMore;
+   if(res.hasMore)state.page[k]=2;
+   addItems(res.items);
+  });
+ });
+}
+function loadMore(){
+ if(state.loadingMore)return;
+ var list=filtered();
+ if(list.length>state.limit+24){state.limit+=24;render();return;}
+ state.limit+=24;
+ if(!anyHasMore()){render();return;}
+ state.loadingMore=true;render();
+ var gen=state.gen;
+ fetchPage(gen).then(function(added){
+  if(gen!==state.gen)return;
+  state.loadingMore=false;
+  if(added===0&&anyHasMore()){state.hasMore={gutenberg:false,openlibrary:false,google:false,archive:false};}
+  render();
+ });
 }
 function search(){var v=els.q.value.trim();state.q=v;if(v)load(v);}
 document.getElementById("go").addEventListener("click",search);
 els.q.addEventListener("keydown",function(e){if(e.key==="Enter")search();});
 els.cats.addEventListener("click",function(e){var b=e.target.closest(".cat");if(!b)return;state.cat=b.dataset.cat;state.q="";els.q.value="";var topic=CATS.filter(function(c){return c[0]===state.cat;})[0][2];load(topic);});
 els.srcs.addEventListener("click",function(e){var b=e.target.closest(".src");if(!b)return;state.src=b.dataset.src;state.limit=24;render();});
-els.more.addEventListener("click",function(){state.limit+=24;render();});
-function sendH(){try{var h=Math.max(document.documentElement.scrollHeight,document.body?document.body.scrollHeight:0);parent.postMessage({type:"perpustakaan-height",height:h},"*");}catch(e){}}
+els.more.addEventListener("click",loadMore);
+function sendH(){try{var h=0;["header","main","footer"].forEach(function(t){var el=document.querySelector(t);if(el)h+=el.offsetHeight;});if(h>200)parent.postMessage({type:"perpustakaan-height",height:h},"*");}catch(e){}}
+function sendHSoon(){if(window.requestAnimationFrame)window.requestAnimationFrame(sendH);setTimeout(sendH,60);setTimeout(sendH,350);}
 window.addEventListener("load",sendH);window.addEventListener("resize",sendH);
 if(window.ResizeObserver)new ResizeObserver(sendH).observe(document.body);
 setInterval(sendH,1500);
